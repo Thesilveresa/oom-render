@@ -23,7 +23,14 @@ jobs:
           run = json.load(open('fl/run.json'))
           w = json.load(open('fl/windows.json'))
           jobs = []
-          for c in run['chapters']:
+          for pt in run.get('parts', []):
+              # safety half: the second part of a chapter, from frame k (warmed up 8 beats before), named _partB_<k>
+              c = str(pt['ch']); ww = w[c]; k = int(ww['frames'] * pt['from'])
+              v = [x for x in run['variants'] if x['name'] == pt['variant']][0]
+              jobs.append(dict(ch=c, name=v['name'] + f"_from{k}", project=v['project'], auto=v['automation'],
+                               props=v.get('props', ''), dxv=False, grid=run.get('grid', 1800), frames=ww['frames'] - k,
+                               rec=ww['record'] + k * 2 / 30, st=ww['record'] + k * 2 / 30 - 8))
+          for c in ([] if run.get('parts') else run['chapters']):
               for v in run['variants']:
                   jobs.append(dict(ch=str(c), name=v['name'], project=v['project'], auto=v['automation'],
                                    props=v.get('props', ''), dxv=bool(v.get('dxv')), grid=run.get('grid', 1800),
@@ -56,6 +63,7 @@ jobs:
         run: |
           C=${{ matrix.job.ch }}; G=${{ matrix.job.grid }}
           read -r ST REC END < <(python3 -c "import json;w=json.load(open('fl/windows.json'))['$C'];print(w['start'],w['record'],w['end'])")
+          if [ -n "${{ matrix.job.rec }}" ]; then ST="${{ matrix.job.st }}"; REC="${{ matrix.job.rec }}"; fi
           mkdir -p out
           # stop the render before the 6 h job limit (the encoder still closes a playable file), leaving time for DXV
           timeout -s KILL 315m java ${{ matrix.job.props }} -Dapotheneum.media=fl/media -Xmx12g -jar fl/fl.jar \

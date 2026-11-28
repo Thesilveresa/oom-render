@@ -18,5 +18,37 @@
    "props": "",
    "dxv": false
   }
+ ],
+ "parts": [
+  {
+   "ch": 2,
+   "variant": "new",
+   "from": 0.5
+  },
+  {
+   "ch": 3,
+   "variant": "new",
+   "from": 0.5
+  },
+  {
+   "ch": 4,
+   "variant": "new",
+   "from": 0.5
+  },
+  {
+   "ch": 6,
+   "variant": "new",
+   "from": 0.5
+  },
+  {
+   "ch": 7,
+   "variant": "new",
+   "from": 0.5
+  },
+  {
+   "ch": 8,
+   "variant": "new",
+   "from": 0.5
+  }
  ]
 }
