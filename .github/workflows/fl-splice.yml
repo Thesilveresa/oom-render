@@ -1,0 +1,53 @@
+name: Form Language splice (main take + safety half)
+
+on:
+  push:
+    branches: [previews]
+    paths: ["fl-splice/**", ".github/workflows/fl-splice.yml"]
+
+jobs:
+  splice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        run: python3 -c "import json;c=json.load(open('fl-splice/run.json'));[print(f'{k}={v}') for k,v in c.items()]" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: FormLanguage_ch${{ steps.c.outputs.ch }}_new_1800_mp4
+          path: main
+          run-id: ${{ steps.c.outputs.main_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: FormLanguage_ch${{ steps.c.outputs.ch }}_new_from${{ steps.c.outputs.k }}_1800_mp4
+          path: part
+          run-id: ${{ steps.c.outputs.part_run }}
+          github-token: ${{ github.token }}
+      - name: Splice and DXV
+        run: |
+          curl -sSfL -o /tmp/ffm.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+          mkdir -p /tmp/ffm && tar -xJf /tmp/ffm.tar.xz -C /tmp/ffm --strip-components=1
+          F=/tmp/ffm/bin/ffmpeg; P=/tmp/ffm/bin/ffprobe; K=${{ steps.c.outputs.k }}
+          M=$(ls main/*.mp4); B=$(ls part/*.mp4); N=FormLanguage_ch${{ steps.c.outputs.ch }}_new_1800
+          for f in "$M" "$B"; do $P -v error -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$f"; done
+          mkdir -p out dxv
+          $F -v error -y -i "$M" -i "$B" -filter_complex \
+            "[0:v]trim=end_frame=$K,setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0[o]" \
+            -map "[o]" -c:v libx264 -crf 14 -preset medium -pix_fmt yuv420p -r 30 "out/$N.mp4"
+          $P -v error -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "out/$N.mp4"
+          $F -v error -y -i "out/$N.mp4" -c:v dxv -format dxt1 "dxv/${N}_DXV3.mov"
+          $P -v error -show_entries stream=codec_name,codec_tag_string,width,height,nb_frames -of compact dxv/*.mov
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FormLanguage_ch${{ steps.c.outputs.ch }}_new_1800_spliced_mp4
+          path: out/*.mp4
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FormLanguage_ch${{ steps.c.outputs.ch }}_new_1800_spliced_DXV3
+          path: dxv/*.mov
+          compression-level: 0
+          retention-days: 30
