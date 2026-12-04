@@ -23,7 +23,7 @@ on:
         default: "3600"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   stretch:
@@ -42,8 +42,15 @@ jobs:
       - name: Download the recording
         run: |
           mkdir -p src
-          gh release download "$TAG" -R "${{ github.repository }}" -D src \
-            -p '*.mp4' -p '*.mov' -p '*.m4v' -p '*.mkv' -p '*.MP4' -p '*.MOV'
+          # works for draft releases too (needs contents: write to see drafts)
+          gh api "repos/${{ github.repository }}/releases?per_page=100" \
+            | jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .assets[] | select(.name|test("\\.(mp4|mov|m4v|mkv)$";"i")) | "\(.id)\t\(.name)"' > assets.txt
+          cat assets.txt
+          if [ ! -s assets.txt ]; then echo "No video files in release $TAG"; exit 1; fi
+          while IFS=$'\t' read -r id name; do
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              -o "src/$name" "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
+          done < assets.txt
           ls -la src
       - name: Join parts (if split)
         run: |
