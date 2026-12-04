@@ -1,0 +1,82 @@
+name: Stretch recording to 3600 x 3600
+
+# Upload the Chromatik screen recording to a new Release (Releases > Draft a new release),
+# give it any tag, publish it, and this runs on its own.
+# A release asset can be at most 2 GiB: if the file is bigger, split it first with
+#   ffmpeg -i in.mp4 -c copy -map 0 -f segment -segment_time 600 -reset_timestamps 1 part_%02d.mp4
+# and attach all the parts to the same release; they are joined back in name order.
+# To rerun on an existing release: Actions > this workflow > Run workflow, with its tag.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag holding the recording"
+        required: true
+      fps:
+        description: "Output frame rate (30, 60, or 'source' to keep the recording's)"
+        default: "30"
+      size:
+        description: "Output width = height in pixels"
+        default: "3600"
+
+permissions:
+  contents: read
+
+jobs:
+  stretch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      FPS: ${{ inputs.fps || '30' }}
+      SIZE: ${{ inputs.size || '3600' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache && df -h /
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Download the recording
+        run: |
+          mkdir -p src
+          gh release download "$TAG" -R "${{ github.repository }}" -D src \
+            -p '*.mp4' -p '*.mov' -p '*.m4v' -p '*.mkv' -p '*.MP4' -p '*.MOV'
+          ls -la src
+      - name: Join parts (if split)
+        run: |
+          n=$(ls src | wc -l)
+          if [ "$n" -eq 0 ]; then echo "No video files in release $TAG"; exit 1; fi
+          first=$(ls src | sort | head -1)
+          if [ "$n" -eq 1 ]; then
+            echo "SRC=src/$first" >> "$GITHUB_ENV"
+          else
+            ls src | sort | sed "s#^#file '$PWD/src/#; s#\$#'#" > list.txt
+            cat list.txt
+            ffmpeg -hide_banner -loglevel error -f concat -safe 0 -i list.txt -c copy -map 0 "joined.${first##*.}"
+            rm -rf src
+            echo "SRC=joined.${first##*.}" >> "$GITHUB_ENV"
+          fi
+      - name: Probe source
+        run: ffprobe -hide_banner -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,sample_aspect_ratio -show_entries format=duration,size -of default=nw=1 "$SRC"
+      - name: Stretch to ${{ env.SIZE }} x ${{ env.SIZE }}
+        run: |
+          base=$(basename "${SRC%.*}")
+          OUT="${base}_${SIZE}x${SIZE}.mp4"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          VF="scale=${SIZE}:${SIZE}:flags=lanczos,setsar=1"
+          if [ "$FPS" != "source" ]; then VF="fps=${FPS},${VF}"; fi
+          ffmpeg -y -hide_banner -loglevel error -stats -i "$SRC" \
+            -map 0:v:0 -map '0:a:0?' -vf "$VF" \
+            -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -profile:v high \
+            -c:a aac -b:a 256k -movflags +faststart "$OUT"
+          ls -la "$OUT"
+          ffprobe -hide_banner -v error -show_entries stream=width,height,r_frame_rate,sample_aspect_ratio,display_aspect_ratio -show_entries format=duration -of default=nw=1 "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}
+          compression-level: 0
+          retention-days: 30
